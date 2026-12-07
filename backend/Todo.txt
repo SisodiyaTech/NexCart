@@ -1,0 +1,7 @@
+Authentication: JWT + refresh token rotation
+Payments: Razorpay (India)
+Image storage: Cloudinary or S3
+Validation: Zod
+API documentation: Swagger / OpenAPI
+Testing: Vitest + Supertest
+Deployment: Vercel + Render / AWS
