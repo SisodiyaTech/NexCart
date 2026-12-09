@@ -8,17 +8,3 @@ class ApiResponse {
 }
 
 export default ApiResponse;
-
-// const getProducts = async (req, res) => {
-//   const products = [];
-
-//   return res
-//     .status(200)
-//     .json(
-//       new ApiResponse(
-//         200,
-//         products,
-//         "Products fetched successfully"
-//       )
-//     );
-// };

@@ -1,6 +1,8 @@
-const asyncHandler = (requestHandler) => {
-  return (req, res, next) =>
-    Promise.resolve(requestHandler(req, res, next)).catch(next);
+const asyncHandler = (requestHandler) => async (req, res, next) => {
+  try {
+    await (req, res, next);
+    requestHandler;
+  } catch (error) {
+    next(error);
+  }
 };
-
-export default asyncHandler;

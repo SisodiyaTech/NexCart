@@ -20,7 +20,3 @@ class ApiError extends Error {
 }
 
 export default ApiError;
-
-// const getProduct = async (req, res) => {
-//   throw new ApiError(404, "Product not found");
-// };
