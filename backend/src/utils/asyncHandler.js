@@ -1,15 +1,8 @@
-const asyncHandler = (requestHandler) => async (req, res, next) => {
-  try {
-    await (req, res, next);
-    requestHandler;
-  } catch (error) {
-    next(error);
-  }
-};
-// =====================================
-
+/**
+ * Wraps an async Express route handler and forwards rejections to error middleware.
+ */
 function asyncHandler(requestHandler) {
-  return async function (req, res, next) {
+  return async function wrappedHandler(req, res, next) {
     try {
       await requestHandler(req, res, next);
     } catch (error) {
@@ -17,3 +10,5 @@ function asyncHandler(requestHandler) {
     }
   };
 }
+
+export default asyncHandler;

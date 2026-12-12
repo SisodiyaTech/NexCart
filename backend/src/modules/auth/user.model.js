@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 
-const authSchema = mongoose.Schema({
+const authSchema = new mongoose.Schema(
+  {
   fullname: {
     type: String,
     required: [true, "Name is required"],
@@ -67,12 +68,14 @@ const authSchema = mongoose.Schema({
     default: null,
   },
 
-  isActive: {
-    type: Boolean,
-    default: true,
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
   },
-});
+  { timestamps: true },
+);
 
-const Auth = mongoose.Model("Auth", authSchema);
+const Auth = mongoose.models.Auth || mongoose.model("Auth", authSchema);
 
 export default Auth;

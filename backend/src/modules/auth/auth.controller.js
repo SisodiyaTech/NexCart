@@ -1,88 +1,98 @@
-import mongoose from "mongoose";
+import bcrypt from "bcrypt";
 import User from "./user.model.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import ApiError from "../../utils/ApiError.js";
 import ApiResponse from "../../utils/ApiResponse.js";
-import bcrypt from "bcrypt";
-import { verifyRefreshToken } from "./auth.service.js";
+import {
+  generateAccessToken,
+  generateRefreshToken,
+  verifyRefreshToken,
+} from "./auth.service.js";
+
+const getCookieOptions = (maxAge) => {
+  const options = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "strict",
+  };
+  if (typeof maxAge === "number") {
+    options.maxAge = maxAge;
+  }
+  return options;
+};
 
 // Register controller
 const Register = asyncHandler(async (req, res) => {
-  // Data lana he Req.body se
-  const { fullname, email, password, avatar } = req.body;
-  // required fields he ya nahi agar nahi to error show karna he
+  const { fullname, email, password, avatar } = req.body || {};
+
   if (!fullname || !email || !password) {
     throw new ApiError(400, "All fields are required");
   }
+
   const normalizedEmail = email.trim().toLowerCase();
-  // Check karna he ki email pahle se exist he ya nahi
-  const isAlreadyExistUser = await User.findOne({ email: normalizedEmail }); // agar email pahle se exist karti he to error show karna he
+  const isAlreadyExistUser = await User.findOne({ email: normalizedEmail });
   if (isAlreadyExistUser) {
     throw new ApiError(400, "User already exists");
   }
-  // Password hash karna he
+
   const hashedPassword = await bcrypt.hash(password, 10);
 
-  // token generate karna he
-  const accessToken = await generateAccessToken(createdUser);
-  const refreshToken = await generateRefreshToken(createdUser);
-
-  // ab user ko create karna he
   const createdUser = await User.create({
-    fullname,
-    email,
+    fullname: fullname.trim(),
+    email: normalizedEmail,
     password: hashedPassword,
     avatar,
-    refreshToken,
   });
+
+  const accessToken = generateAccessToken(createdUser);
+  const refreshToken = generateRefreshToken(createdUser);
+
+  createdUser.refreshToken = refreshToken;
+  await createdUser.save({ validateBeforeSave: false });
 
   const userResponse = await User.findById(createdUser._id).select(
     "-password -refreshToken",
   );
 
-  // json response dena he
-
-  res
+  return res
     .status(201)
-    .cookie("accessToken", accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-    })
-    .cookie("refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-    })
+    .cookie("accessToken", accessToken, getCookieOptions())
+    .cookie("refreshToken", refreshToken, getCookieOptions())
     .json(new ApiResponse(201, userResponse, "User registered successfully"));
 });
 
 // Login Controller
 const Login = asyncHandler(async (req, res) => {
-  const { email, password } = req.body;
+  const { email, password } = req.body || {};
 
   if (!email || !password) {
     throw new ApiError(400, "All fields are required");
   }
-  const normalizedEmail = email.trim().toLowerCase();
 
-  const isUserExist = await User.findOne({ email: normalizedEmail });
+  const normalizedEmail = email.trim().toLowerCase();
+  const isUserExist = await User.findOne({ email: normalizedEmail }).select(
+    "+password",
+  );
 
   if (!isUserExist) {
-    throw new ApiError(404, "user not found with this credential");
+    throw new ApiError(404, "User not found with these credentials");
   }
 
   const isPasswordCorrect = await bcrypt.compare(
     password,
-    isUserExist.hashedPassword,
+    isUserExist.password,
   );
 
   if (!isPasswordCorrect) {
-    throw new ApiError(401, "invalid credencials");
+    throw new ApiError(401, "Invalid credentials");
   }
 
-  const accessToken = await generateAccessToken(isUserExist._id);
-  const refreshToken = await generateRefreshToken(isUserExist._id);
+  const accessToken = generateAccessToken(isUserExist);
+  const refreshToken = generateRefreshToken(isUserExist);
+
+  isUserExist.refreshToken = refreshToken;
+  isUserExist.lastLoginAt = new Date();
+  await isUserExist.save({ validateBeforeSave: false });
 
   const userResponse = await User.findById(isUserExist._id).select(
     "-password -refreshToken",
@@ -90,100 +100,85 @@ const Login = asyncHandler(async (req, res) => {
 
   return res
     .status(200)
-    .cookie("accessToken", accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-    })
-    .cookie("refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-    })
-    .json(new ApiResponse(200, userResponse, "user login successfully"));
+    .cookie("accessToken", accessToken, getCookieOptions())
+    .cookie("refreshToken", refreshToken, getCookieOptions())
+    .json(new ApiResponse(200, userResponse, "User logged in successfully"));
 });
 
 // Logout Controller
 const logout = asyncHandler(async (req, res) => {
-  const { userId } = req.params;
+  const userId = req.user?._id || req.params?.userId;
+
+  if (!userId) {
+    throw new ApiError(400, "User ID is required");
+  }
 
   const user = await User.findByIdAndUpdate(userId, {
     $unset: { refreshToken: 1 },
   });
 
   if (!user) {
-    throw new ApiError(404, "user not found");
+    throw new ApiError(404, "User not found");
   }
+
+  const clearOptions = getCookieOptions();
 
   return res
     .status(200)
-    .clearCookie("accessToken", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-    })
-    .json(new ApiResponse(200, null, "user logout successfully"));
+    .clearCookie("accessToken", clearOptions)
+    .clearCookie("refreshToken", clearOptions)
+    .json(new ApiResponse(200, null, "User logged out successfully"));
 });
 
 // Refresh Access Token
 const refreshAccessToken = asyncHandler(async (req, res) => {
-  // 1. Cookie se refreshToken lena
-  const { refreshToken } = req.cookies;
+  const incomingRefreshToken =
+    req.cookies?.refreshToken || req.body?.refreshToken;
 
-  if (!refreshToken) {
-    throw new ApiError(401, "refresh token not found");
+  if (!incomingRefreshToken) {
+    throw new ApiError(401, "Refresh token not found");
   }
 
-  // 2. JWT verify karna
   let decodedToken;
-
-  decodedToken = await verifyRefreshToken(refreshToken);
-  if (!decodedToken) {
-    throw new ApiError(401, "invalid or expired refresh token");
+  try {
+    decodedToken = verifyRefreshToken(incomingRefreshToken);
+  } catch {
+    throw new ApiError(401, "Invalid or expired refresh token");
   }
 
-  // 3. MongoDB mein user find karna
-  const user = await User.findById(decodedToken.id);
+  if (!decodedToken?.id) {
+    throw new ApiError(401, "Invalid refresh token payload");
+  }
+
+  const user = await User.findById(decodedToken.id).select("+refreshToken");
 
   if (!user) {
-    throw new ApiError(401, "user not found");
+    throw new ApiError(401, "User not found");
   }
 
-  // 4. Database refreshToken verify karna
-  if (user.refreshToken !== refreshToken) {
-    throw new ApiError(401, "refresh token mismatch");
+  if (user.refreshToken !== incomingRefreshToken) {
+    throw new ApiError(401, "Refresh token mismatch");
   }
 
-  // 5. New accessToken generate karna
-  const newAccessToken = await generateAccessToken(user._id);
-
-  // 6. Cookie mein set karna
-  const cookieOptions = {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
-  };
+  const newAccessToken = generateAccessToken(user);
 
   return res
     .status(200)
-    .cookie("accessToken", newAccessToken, {
-      ...cookieOptions,
-      maxAge: 15 * 60 * 1000,
-    })
+    .cookie("accessToken", newAccessToken, getCookieOptions(15 * 60 * 1000))
     .json(
       new ApiResponse(
         200,
         { accessToken: newAccessToken },
-        "access token refreshed successfully",
+        "Access token refreshed successfully",
       ),
     );
 });
 
-// get me controller
+// Get Me Controller
 const getMe = asyncHandler(async (req, res) => {
   return res
     .status(200)
-    .json(new ApiResponse(200, req.user, "user fetched successfully"));
+    .json(new ApiResponse(200, req.user, "User fetched successfully"));
 });
 
 export { Register, Login, logout, refreshAccessToken, getMe };
